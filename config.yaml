@@ -1,0 +1,58 @@
+# Voice Flow Configuration
+# Copy this to config.local.yaml to override settings without modifying the default
+
+# Global hotkey to hold for recording (default: right_ctrl)
+# Options: right_ctrl, left_ctrl, right_alt, left_alt, right_shift, left_shift, space, caps_lock, f1-f12, etc.
+hotkey: "right_ctrl"
+
+# Transcription backend preference
+# Options: "local" (faster-whisper), "openai" (OpenAI Whisper API), "groq" (Groq Whisper API)
+# If API key is not set for the preferred backend, falls back to local
+transcription_backend: "local"
+
+# Local Whisper model size (used when backend is "local" or as fallback)
+# Options: tiny, base, small, medium, large-v3
+# Note: On CPU-only Intel integrated graphics, "base" or "small" are recommended.
+# "medium" and "large-v3" will be very slow without a GPU.
+whisper_model: "base"
+
+# Language for transcription (ISO-639-1). Empty = auto-detect.
+# Auto-detect cannot reliably separate Hindi from Urdu (same spoken language).
+# If you speak Hindi and the output sometimes comes out in Arabic/Urdu script,
+# set this to "hi" to force Devanagari. Other values: "en", "ur", "gu", etc.
+# NOTE: Forcing "hi" keeps Hindi speech in Devanagari script. English speech
+# spoken within a Hindi dictation is still transcribed fine by whisper.
+language: "hi"
+
+# Enable LLM polish step (requires an API key for the chosen polish_provider)
+# When enabled, sends transcript to LLM to remove filler words, fix grammar
+enable_polish: true
+
+# LLM provider for polish step (if enable_polish is true)
+# Options: "anthropic" (ANTHROPIC_API_KEY), "openai" (OPENAI_API_KEY),
+#          "openrouter" (OPENROUTER_API_KEY) — routes to whatever model you pick below
+polish_provider: "anthropic"
+
+# Model to use when polish_provider is "openrouter" (ignored otherwise)
+# Any OpenRouter model slug works, e.g. "anthropic/claude-3-haiku", "openai/gpt-4o-mini"
+openrouter_model: "anthropic/claude-3-haiku"
+
+# Audio settings
+audio:
+  sample_rate: 16000
+  channels: 1
+  chunk_duration_ms: 100  # Audio chunk size for recording
+
+# Correction memory (self-improvement)
+# After text is pasted, if you fix it - by saying the correct phrase or by
+# editing + selecting it - press the save_hotkey to teach Voice Flow.
+# Learned fixes are applied automatically to future dictations.
+memory:
+  enabled: true
+  save_hotkey: "right_alt"       # tap this after fixing/selecting the corrected text
+  capture_window_seconds: 25     # how long after a paste a correction is linked to it
+  clipboard_capture: true        # allow capturing the user's selected/edited text
+  # memory_file defaults to ~/.voice_flow/memory.json
+
+# System tray icon behavior
+show_tray_icon: true

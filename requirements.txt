@@ -1,0 +1,22 @@
+# Voice Flow Requirements
+# Core dependencies
+keyboard==0.13.5
+sounddevice==0.4.7
+numpy==1.26.4
+pyyaml==6.0.1
+pystray==0.19.5
+pillow==10.2.0
+
+# Transcription backends
+faster-whisper==1.0.3
+# Enables faster-whisper's VAD filter (silence trimming). Needs VC++ redist.
+onnxruntime
+openai==1.54.0
+groq==0.5.0
+
+# LLM polish
+anthropic==0.39.0
+
+# Windows-specific (for clipboard and key simulation)
+pyperclip==1.9.0
+pywinauto==0.6.8

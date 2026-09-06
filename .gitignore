@@ -1,0 +1,21 @@
+# Build artifacts
+build/
+dist/
+
+# Logs
+*.log
+opencode.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Local config overrides
+config.local.yaml
+
+# OS
+Thumbs.db
+.DS_Store
