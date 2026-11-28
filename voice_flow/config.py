@@ -33,6 +33,14 @@ class Config:
     hotkey: str = "right_ctrl"
     transcription_backend: str = "local"
     whisper_model: str = "base"
+    # CPU threads for the local whisper model. Default 0 = auto (use all cores).
+    cpu_threads: int = 0
+    # 1 = greedy decoding (fastest); 2-5 = beam search (slower, marginally
+    # more accurate). For dictation, greedy is effectively indistinguishable.
+    whisper_beam_size: int = 1
+    # Trim leading/trailing silence before decoding. Reduces decode time on
+    # long clips but adds a small overhead on very short ones.
+    whisper_vad: bool = True
     # ISO-639-1 language for transcription. Empty = auto-detect.
     # Auto-detect readily confuses Hindi with Urdu (same spoken language);
     # speaking Hindi can then come out in Arabic (Urdu) script. Set "hi" to

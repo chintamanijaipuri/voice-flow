@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 from pathlib import Path
+import winsound
 
 import pyperclip
 import keyboard
@@ -22,6 +23,7 @@ from .polish import get_polish_backend
 from .hotkey import HotkeyManager
 from .tray import TrayIndicator
 from .memory import CorrectionMemory
+from .commands import CommandProcessor
 
 # Configure logging
 logging.basicConfig(
@@ -43,6 +45,7 @@ class VoiceFlow:
         self.audio = AudioRecorder(self.config.audio)
         self.transcriber = get_transcription_backend(self.config)
         self.polisher = get_polish_backend(self.config)
+        self.command_processor = CommandProcessor()
 
         # Correction memory (self-improving dictionary) — built before tray so the
         # tray menu can show learned-correction details.
@@ -97,6 +100,10 @@ class VoiceFlow:
         if not self.tray.start():
             logger.warning("Tray indicator failed to start, continuing without it")
 
+        # Preload the transcription model in the background so the first
+        # dictation doesn't stall waiting for the model to load.
+        threading.Thread(target=self._warmup, name="warmup", daemon=True).start()
+
         logger.info("Voice Flow is running. Hold the configured hotkey to record.")
         logger.info("Press Ctrl+C in this console to exit.")
         if self.memory:
@@ -113,6 +120,13 @@ class VoiceFlow:
             self.shutdown()
 
         return 0
+
+    def _warmup(self) -> None:
+        """Load heavy resources (e.g. the local whisper model) at startup."""
+        try:
+            self.transcriber.warmup()
+        except Exception as e:
+            logger.warning(f"Model warmup failed (will lazy-load on first dictation): {e}")
 
     def shutdown(self) -> None:
         """Clean shutdown."""
@@ -148,6 +162,7 @@ class VoiceFlow:
 
         logger.info("Hotkey pressed - starting recording")
         self.tray.set_state("recording")
+        winsound.PlaySound("SystemQuestion", winsound.SND_ALIAS)
 
         if not self.audio.start():
             logger.error("Failed to start audio recording")
@@ -178,6 +193,7 @@ class VoiceFlow:
 
         logger.info("Hotkey released - stopping recording")
         self.tray.set_state("processing")
+        winsound.PlaySound("SystemExit", winsound.SND_ALIAS)
 
         # Stop recording in a separate thread to not block the hotkey handler
         thread = threading.Thread(target=self._process_recording, daemon=True)
@@ -186,6 +202,8 @@ class VoiceFlow:
     def _process_recording(self) -> None:
         """Process the recorded audio: transcribe, polish, paste."""
         try:
+            start_time = time.monotonic()
+
             # Get recorded audio
             audio_data = self.audio.stop()
             if audio_data is None or len(audio_data) == 0:
@@ -195,7 +213,10 @@ class VoiceFlow:
 
             # Transcribe
             logger.info("Transcribing audio...")
+            transcribe_start = time.monotonic()
             transcript = self.transcriber.transcribe(audio_data, self.config.audio.sample_rate)
+            transcribe_duration = time.monotonic() - transcribe_start
+            logger.info(f"Transcription took {transcribe_duration:.2f}s")
 
             if not transcript.strip():
                 logger.warning("Empty transcript")
@@ -213,35 +234,33 @@ class VoiceFlow:
 
             # Polish if enabled and available
             final_text = transcript
-            if self.polisher:
-                try:
-                    logger.info("Polishing transcript...")
-                    final_text = self.polisher.polish(transcript)
-                    logger.info(f"Polished: {final_text[:200]}...")
-                except Exception as e:
-                    logger.error(f"Polish step failed, using raw transcript: {e}")
+            if self.polisher and self.config.enable_polish:
+                logger.info("Polishing text...")
+                polish_start = time.monotonic()
+                final_text = self.polisher.polish(final_text)
+                polish_duration = time.monotonic() - polish_start
+                logger.info(f"Polishing took {polish_duration:.2f}s")
 
-            # If this dictation was flagged as a correction, keep it as a candidate
-            if self._correction_batch:
-                self._spoken_candidate = final_text
-                self._spoken_candidate_time = time.monotonic()
-                self._correction_batch = False
+            # Process commands
+            final_text, is_command = self.command_processor.process(final_text)
+            if is_command:
+                self.tray.set_state("idle")
+                return
 
-            # Paste to active window
-            pasted = self._paste_text(final_text)
-            if pasted:
-                self._last_pasted_text = final_text
-                self._last_paste_time = time.monotonic()
+            # Paste the text
+            self._paste_text(final_text)
+
+            total_duration = time.monotonic() - start_time
+            logger.info(f"Total processing time: {total_duration:.2f}s")
+
+            self.tray.set_state("idle")
 
         except Exception as e:
-            logger.error(f"Error processing recording: {e}")
+            logger.error(f"Error processing recording: {e}", exc_info=True)
             self.tray.set_state("error")
-            # Reset to idle after a moment
-            time.sleep(2)
         finally:
             with self._lock:
                 self._processing = False
-            self.tray.set_state("idle")
 
     def _paste_text(self, text: str) -> bool:
         """Paste text at current cursor position using clipboard + Ctrl+V. Returns success."""
@@ -310,10 +329,9 @@ class VoiceFlow:
 
         if corrected:
             self.memory.remember(original, corrected)
-        else:
-            logger.info("Correction memory: nothing new to save "
-                        "(select the fixed text and press "
-                        f"{self.config.memory.save_hotkey}, or dictate the correction)")
+            logger.info(f"Correction learned: '{original}' -> '{corrected}'")
+        self.tray.update_menu()
+        return
 
 
 def main():

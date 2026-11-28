@@ -16,6 +16,16 @@ transcription_backend: "local"
 # "medium" and "large-v3" will be very slow without a GPU.
 whisper_model: "base"
 
+# CPU threads for local whisper inference. 0 = auto (use all cores).
+cpu_threads: 0
+
+# Decode accuracy/speed trade-off. 1 = greedy (fast, default, best for dictation).
+# 2-5 = beam search (slower, marginally more accurate).
+whisper_beam_size: 1
+
+# Trim leading/trailing silence before decoding (recommended for longer clips).
+whisper_vad: true
+
 # Language for transcription (ISO-639-1). Empty = auto-detect.
 # Auto-detect cannot reliably separate Hindi from Urdu (same spoken language).
 # If you speak Hindi and the output sometimes comes out in Arabic/Urdu script,

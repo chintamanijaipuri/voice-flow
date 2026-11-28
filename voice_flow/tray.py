@@ -10,6 +10,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from .config import Config
+from . import startup
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +60,16 @@ class TrayIndicator:
             ]
             if self.memory:
                 menu_items += [
-                    pystray.MenuItem(f"Learned corrections: {self.memory.count}", None, enabled=False),
+                    pystray.MenuItem(self._get_memory_text, None, enabled=False),
                     pystray.MenuItem("Open memory file", self._open_memory),
                 ]
             menu_items += [
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Run on Startup",
+                    self._toggle_startup,
+                    checked=lambda item: startup.is_configured_to_run_on_startup()
+                ),
                 pystray.MenuItem("Exit", self._on_exit),
             ]
             menu = pystray.Menu(*menu_items)
@@ -111,20 +117,25 @@ class TrayIndicator:
                     }
                     self._icon.title = f"Voice Flow - {status_text.get(state, state)}"
                     # Update menu item
-                    self._update_menu()
+                    self.update_menu()
                 except Exception as e:
                     logger.error(f"Error updating tray icon: {e}")
 
-    def _update_menu(self) -> None:
+    def update_menu(self) -> None:
         """Update the menu to reflect current state."""
-        if self._icon and hasattr(self._icon, '_menu'):
-            # pystray doesn't easily support dynamic menu updates
-            # We'll just update the title which is visible on hover
-            pass
+        if self._icon and self._icon.menu:
+            # This forces pystray to re-render the menu items
+            self._icon.update_menu()
 
     def _get_status_text(self, item) -> str:
         """Get status text for menu."""
         return f"Status: {self._state.capitalize()}"
+
+    def _get_memory_text(self) -> str:
+        """Get memory count for menu."""
+        if self.memory:
+            return f"Learned corrections: {self.memory.count}"
+        return "Learned corrections: N/A"
 
     def _open_memory(self, item) -> None:
         """Open the memory file in the default editor."""
@@ -140,3 +151,7 @@ class TrayIndicator:
             self._icon.stop()
         if self.on_exit:
             self.on_exit()
+
+    def _toggle_startup(self, item):
+        """Toggle running the application on startup."""
+        startup.configure_run_on_startup(not startup.is_configured_to_run_on_startup())

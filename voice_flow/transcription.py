@@ -1,6 +1,7 @@
 """Transcription backends for Voice Flow."""
 
 import os
+import sys
 import logging
 from abc import ABC, abstractmethod
 from typing import Optional
@@ -26,6 +27,11 @@ class TranscriptionBackend(ABC):
         """Check if this backend is available/configured."""
         pass
 
+    def warmup(self) -> None:
+        """Optionally preload heavy resources (e.g. a local model) so the
+        first transcription doesn't pay the full load cost."""
+        pass
+
 
 class LocalWhisperBackend(TranscriptionBackend):
     """Local transcription using faster-whisper."""
@@ -36,20 +42,34 @@ class LocalWhisperBackend(TranscriptionBackend):
         self._model_size = config.whisper_model
 
     def _load_model(self):
-        """Lazy load the faster-whisper model."""
+        """Load the faster-whisper model (offline-first from HF cache)."""
         if self._model is None:
             try:
                 from faster_whisper import WhisperModel
                 logger.info(f"Loading faster-whisper model: {self._model_size}")
-                # Use CPU with int8 quantization for speed on CPU-only systems
-                # download_root=None reuses the standard HF hub cache (already
-                # populated on first run) instead of re-downloading elsewhere.
-                self._model = WhisperModel(
-                    self._model_size,
-                    device="cpu",
-                    compute_type="int8",
-                    download_root=None
-                )
+                # The model is cached under the standard HF hub cache after the
+                # first download. Load it with HF_HUB_OFFLINE so we never block
+                # for minutes on a network check while the cached revision is
+                # perfectly usable. Falls back to online on first-ever setup.
+                try:
+                    os.environ["HF_HUB_OFFLINE"] = "1"
+                    self._model = WhisperModel(
+                        self._model_size,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=self.config.cpu_threads,
+                        download_root=None
+                    )
+                except Exception:
+                    logger.warning("Cached model load failed, trying online download")
+                    os.environ.pop("HF_HUB_OFFLINE", None)
+                    self._model = WhisperModel(
+                        self._model_size,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=self.config.cpu_threads,
+                        download_root=None
+                    )
                 logger.info("Model loaded successfully")
             except Exception as e:
                 logger.error(f"Failed to load faster-whisper model: {e}")
@@ -59,25 +79,70 @@ class LocalWhisperBackend(TranscriptionBackend):
         """Local backend is always available (model downloads on first use)."""
         return True
 
+    def warmup(self) -> None:
+        """Load the model eagerly so the first dictation is fast."""
+        self._load_model()
+
     def _vad_available(self) -> bool:
-        """Silero VAD filter needs onnxruntime; skip it gracefully if absent."""
+        """Silero VAD filter needs onnxruntime + silero_vad.onnx; skip if either missing."""
         try:
             import onnxruntime  # noqa: F401
-            return True
         except Exception as e:
             logger.warning(f"VAD filter unavailable (onnxruntime not usable: {e}), "
                            f"transcribing without it")
             return False
 
+        # Verify the silero_vad.onnx model file is reachable.
+        # PyInstaller one-file bundles extract to a temp _MEI directory;
+        # faster_whisper looks for the .onnx relative to its own package dir,
+        # which may not resolve correctly inside the bundle.
+        try:
+            from faster_whisper import assets as _fw_assets  # noqa: F401
+        except Exception:
+            pass
+
+        # Try the path faster_whisper actually uses at transcribe time.
+        try:
+            import faster_whisper.vad as _vad_mod
+            onnx_path = Path(_vad_mod.__file__).parent / "assets" / "silero_vad.onnx"
+            if not onnx_path.exists():
+                # PyInstaller may have flattened the assets into the _MEI root.
+                mei = getattr(sys, '_MEIPASS', None)
+                if mei:
+                    alt = Path(mei) / "faster_whisper" / "assets" / "silero_vad.onnx"
+                    if alt.exists():
+                        return True
+                logger.warning(f"VAD model file not found at {onnx_path}, "
+                               f"transcribing without VAD")
+                return False
+        except Exception:
+            pass
+
+        return True
+
     def _transcribe(self, audio_data: np.ndarray, language: Optional[str]) -> str:
         """Run faster-whisper once with the given language ('hi'/'en'/... or None = auto)."""
-        segments, info = self._model.transcribe(
-            audio_data,
-            language=language,
-            beam_size=5,
-            vad_filter=self._vad_available(),
-            vad_parameters=dict(min_silence_duration_ms=500)
-        )
+        use_vad = self.config.whisper_vad and self._vad_available()
+        try:
+            segments, info = self._model.transcribe(
+                audio_data,
+                language=language,
+                beam_size=self.config.whisper_beam_size,
+                vad_filter=use_vad,
+                vad_parameters=dict(min_silence_duration_ms=500)
+            )
+        except Exception as e:
+            if use_vad:
+                logger.warning(f"VAD filter failed at transcribe time ({e}), "
+                               f"retrying without it")
+                segments, info = self._model.transcribe(
+                    audio_data,
+                    language=language,
+                    beam_size=self.config.whisper_beam_size,
+                    vad_filter=False
+                )
+            else:
+                raise
         text_parts = []
         for segment in segments:
             text_parts.append(segment.text)
@@ -146,6 +211,7 @@ class OpenAIWhisperBackend(TranscriptionBackend):
         try:
             import io
             import wave
+            from openai import APIError
 
             # Convert numpy array to WAV bytes
             # Ensure audio is mono float32 in [-1, 1]
@@ -178,6 +244,9 @@ class OpenAIWhisperBackend(TranscriptionBackend):
             logger.info(f"OpenAI transcription: {result[:100]}...")
             return result
 
+        except APIError as e:
+            logger.error(f"OpenAI API error: {e.status_code} - {e.message}")
+            raise
         except Exception as e:
             logger.error(f"OpenAI transcription failed: {e}")
             raise
@@ -214,6 +283,7 @@ class GroqWhisperBackend(TranscriptionBackend):
         try:
             import io
             import wave
+            from groq import APIError
 
             # Convert numpy array to WAV bytes
             if audio_data.ndim > 1:
@@ -243,6 +313,9 @@ class GroqWhisperBackend(TranscriptionBackend):
             logger.info(f"Groq transcription: {result[:100]}...")
             return result
 
+        except APIError as e:
+            logger.error(f"Groq API error: {e.status_code} - {e.message}")
+            raise
         except Exception as e:
             logger.error(f"Groq transcription failed: {e}")
             raise

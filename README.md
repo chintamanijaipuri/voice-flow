@@ -234,4 +234,17 @@ This is a personal utility project, not a commercial product. No warranty, no su
 | No obvious logic errors on read-through | Tray icon visibility |
 | Requirements install cleanly | Auto-start via Task Scheduler |
 
+### Enabling VAD (Voice Activity Detection)
+
+Voice Activity Detection (VAD) is a feature that allows the application to only transcribe when you are actually speaking. This can improve performance and reduce the amount of unwanted text.
+
+To enable VAD, you need to install the following:
+
+1.  **Microsoft C++ Build Tools:** You can download these from the [Visual Studio website](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+2.  **onnxruntime:** Once the build tools are installed, you can install the `onnxruntime` package using pip:
+
+    ```bash
+    pip install onnxruntime
+    ```
+
 **If you find bugs or have improvements**, feel free to modify the code — it's yours.
